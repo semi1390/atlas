@@ -15,6 +15,7 @@
 
 const WebSocket = require('ws');
 const { ParquetBatchWriter, RAW_TX_SCHEMA } = require('./writer');
+const { startReconciler, loadRecentSigs } = require('./reconcile');
 
 const HELIUS_API_KEY = process.env.HELIUS_API_KEY;
 if (!HELIUS_API_KEY) { console.error('HELIUS_API_KEY not set'); process.exit(1); }
@@ -68,6 +69,17 @@ function store(program, sig, raw) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Shared capture path used by BOTH the live stream and the reconciler.
+// De-dupes on `seen`, fetches the full tx, stores it. Returns true if written.
+async function captureSig(program, sig) {
+  if (seen.has(sig)) return false;
+  seen.add(sig);
+  const raw = await fetchRawTx(sig);
+  if (!raw) { seen.delete(sig); return false; }  // allow a later retry if fetch failed
+  await store(program, sig, raw);
+  return true;
+}
+
 function connect() {
   const ws = new WebSocket(WS_URL, { maxPayload: 0 });
 
@@ -87,12 +99,7 @@ function connect() {
     const program = subToProgram.get(m.params.subscription) || '?';
     const val = m.params.result.value;
     if (val.err) return;                 // skip failed tx
-    const sig = val.signature;
-    if (seen.has(sig)) return;
-    seen.add(sig);
-    if (seen.size > 5_000_000) seen.clear();
-    const raw = await fetchRawTx(sig);
-    if (raw) await store(program, sig, raw);
+    await captureSig(program, val.signature);
   });
 
   ws.on('close', () => { console.warn('socket closed; reconnecting in 3s');
@@ -105,4 +112,16 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => writer.flush().finally(() => process.exit(0)));
 }
 
-connect();
+// Boot: preload recently-captured sigs so a fresh process doesn't re-fetch what's
+// already on the volume, then start live capture + the guarded reconcile loop.
+(async () => {
+  const loaded = await loadRecentSigs(WAREHOUSE_DIR, seen).catch(() => 0);
+  if (loaded) console.log(`[boot] preloaded ${loaded} recent sigs from disk (dedup)`);
+  connect();
+  startReconciler({
+    warehouseDir: WAREHOUSE_DIR, rpcUrl: RPC_URL, programs: PROGRAMS,
+    seen, capture: captureSig,
+    intervalMs: 5 * 60 * 1000,   // sweep every 5 min
+    lookbackMs: 30 * 60 * 1000,  // cover the last 30 min of gaps
+  });
+})();
