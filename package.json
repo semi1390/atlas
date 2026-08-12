@@ -1,0 +1,16 @@
+{
+  "name": "atlas",
+  "version": "0.1.0",
+  "description": "Stage-0 raw collector: Helius -> append-only Parquet. Store raw, parse late.",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node collector.js",
+    "parse": "node parse.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "parquetjs-lite": "^0.8.7",
+    "ws": "^8.18.0"
+  }
+}
