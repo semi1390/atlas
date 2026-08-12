@@ -1,0 +1,6 @@
+﻿node_modules/
+warehouse/
+*.duckdb
+*.parquet
+*.tmp
+.env
