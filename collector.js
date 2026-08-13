@@ -69,6 +69,18 @@ function store(program, sig, raw) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// QUOTA SAVER: the logsNotification already carries the program logs for free.
+// Only spend a getTransaction call if the logs show a real event we care about
+// (Buy/Sell/Create/Initialize/migrate). This skips the ~60% setup/fee/routing noise
+// that the decoder would discard anyway — stretching the Helius key much further.
+const KEEP_RE = /Instruction:\s*(Buy|Sell|Create|Initialize|InitializeMint2|Migrat|Graduat)/i;
+let sawCount = 0, keptCount = 0;   // for periodic efficiency logging
+function logsLookInteresting(logs) {
+  if (!Array.isArray(logs)) return true;  // no logs -> don't risk missing it, fetch
+  for (const l of logs) if (KEEP_RE.test(l)) return true;
+  return false;
+}
+
 // Shared capture path used by BOTH the live stream and the reconciler.
 // De-dupes on `seen`, fetches the full tx, stores it. Returns true if written.
 async function captureSig(program, sig) {
@@ -99,6 +111,14 @@ function connect() {
     const program = subToProgram.get(m.params.subscription) || '?';
     const val = m.params.result.value;
     if (val.err) return;                 // skip failed tx
+    sawCount++;
+    // QUOTA SAVER: prefilter on the free logs — only fetch if it looks like a real event
+    if (!logsLookInteresting(val.logs)) return;
+    keptCount++;
+    if (keptCount % 200 === 0) {
+      const pct = sawCount ? (100 * keptCount / sawCount).toFixed(0) : '?';
+      console.log(`[filter] saw ${sawCount}, fetched ${keptCount} (${pct}%) — skipped ${sawCount - keptCount} noise tx for free`);
+    }
     await captureSig(program, val.signature);
   });
 
@@ -121,7 +141,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   startReconciler({
     warehouseDir: WAREHOUSE_DIR, rpcUrl: RPC_URL, programs: PROGRAMS,
     seen, capture: captureSig,
-    intervalMs: 5 * 60 * 1000,   // sweep every 5 min
-    lookbackMs: 30 * 60 * 1000,  // cover the last 30 min of gaps
+    intervalMs: 15 * 60 * 1000,  // sweep every 15 min (quota-saver: was 5)
+    lookbackMs: 20 * 60 * 1000,  // cover the last 20 min of gaps
   });
 })();
