@@ -1,6 +1,19 @@
-﻿node_modules/
+﻿cd C:\Users\Dell\Desktop\project-argus\atlas
+@"
+# dependencies (rebuilt from package.json)
+node_modules/
+
+# data — never commit (huge, and it's yours locally)
 warehouse/
-*.duckdb
+cases/
 *.parquet
-*.tmp
+*.tar.gz
+*.duckdb
+
+# secrets
 .env
+
+# os junk
+Thumbs.db
+.DS_Store
+"@ | Out-File -Encoding utf8 .gitignore
